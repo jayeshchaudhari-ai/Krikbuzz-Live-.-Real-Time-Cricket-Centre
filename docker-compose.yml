@@ -1,0 +1,94 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  server-1:
+    build:
+      context: ./server
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      PORT: 4000
+      SERVER_ID: server-1
+      MONGO_URI: mongodb://mongo:27017/krikbuzz
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-krikbuzz-docker-jwt-secret-change-me}
+      ADMIN_NAME: ${ADMIN_NAME:-Match Admin}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@krikbuzz.live}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-AdminPass123!}
+      SIMULATOR_ENABLED: "true"
+      SIMULATOR_INTERVAL_MS: ${SIMULATOR_INTERVAL_MS:-2500}
+      DEMO_OVERS_PER_INNINGS: ${DEMO_OVERS_PER_INNINGS:-5}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@krikbuzz.live}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # G1: Second WebSocket/API instance subscribed via Redis Pub/Sub
+  server-2:
+    build:
+      context: ./server
+    restart: unless-stopped
+    profiles: ["scale"]
+    ports:
+      - "4001:4001"
+    environment:
+      PORT: 4001
+      SERVER_ID: server-2
+      MONGO_URI: mongodb://mongo:27017/krikbuzz
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-krikbuzz-docker-jwt-secret-change-me}
+      ADMIN_NAME: ${ADMIN_NAME:-Match Admin}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@krikbuzz.live}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-AdminPass123!}
+      SIMULATOR_ENABLED: "false"
+      DEMO_OVERS_PER_INNINGS: ${DEMO_OVERS_PER_INNINGS:-5}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  client:
+    build:
+      context: ./client
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      - server-1
+
+volumes:
+  mongo_data:
