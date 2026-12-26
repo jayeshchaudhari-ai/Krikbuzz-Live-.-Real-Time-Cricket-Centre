@@ -22,12 +22,12 @@
     "ioredis": "^5.4.2",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.9.5",
-    "nodemon": "^3.1.14",
     "web-push": "^3.6.7",
     "ws": "^8.18.0"
   },
   "devDependencies": {
     "mongodb-memory-server": "^10.1.4",
+    "nodemon": "^3.1.14",
     "supertest": "^7.0.0"
   }
 }

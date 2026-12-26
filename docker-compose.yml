@@ -42,7 +42,9 @@ services:
       SIMULATOR_INTERVAL_MS: ${SIMULATOR_INTERVAL_MS:-2500}
       DEMO_OVERS_PER_INNINGS: ${DEMO_OVERS_PER_INNINGS:-5}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@krikbuzz.live}
@@ -73,7 +75,9 @@ services:
       SIMULATOR_ENABLED: "false"
       DEMO_OVERS_PER_INNINGS: ${DEMO_OVERS_PER_INNINGS:-5}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
     depends_on:
       mongo:

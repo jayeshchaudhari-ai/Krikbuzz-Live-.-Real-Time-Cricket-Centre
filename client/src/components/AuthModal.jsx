@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { api } from '../lib/api.js';
 
@@ -9,14 +9,22 @@ export function AuthModal({ open, onClose, onAuthSuccess }) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const firstInputRef = useRef(null);
+  const previousFocusRef = useRef(null);
 
   useEffect(() => {
     if (!open) return;
+    previousFocusRef.current = document.activeElement;
+    const focusTimer = setTimeout(() => firstInputRef.current?.focus(), 0);
     const onKeyDown = (e) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+      previousFocusRef.current?.focus?.();
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -101,6 +109,7 @@ export function AuthModal({ open, onClose, onAuthSuccess }) {
                 Name
               </label>
               <input
+                ref={mode === 'signup' ? firstInputRef : undefined}
                 id="auth-name"
                 type="text"
                 required
@@ -117,6 +126,7 @@ export function AuthModal({ open, onClose, onAuthSuccess }) {
               Email
             </label>
             <input
+              ref={mode === 'login' ? firstInputRef : undefined}
               id="auth-email"
               type="email"
               required

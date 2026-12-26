@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ClipboardList,
@@ -9,6 +9,7 @@ import {
 import {
   api,
   clearSession,
+  getStoredToken,
   getStoredUser,
   loadOfflineMatchCache,
   saveOfflineMatchCache,
@@ -45,6 +46,8 @@ export default function App() {
   const [user, setUser] = useState(() => getStoredUser());
   const [authOpen, setAuthOpen] = useState(false);
 
+  const [matchId, setMatchId] = useState(MATCH_ID);
+  const [matchesList, setMatchesList] = useState([]);
   const [match, setMatch] = useState(null);
   const [scorecard, setScorecard] = useState(null);
   const [balls, setBalls] = useState([]);
@@ -54,6 +57,8 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState([]);
 
   const [loading, setLoading] = useState(true);
+  const [wsReady, setWsReady] = useState(false);
+  const [wsInitialSince, setWsInitialSince] = useState(0);
   const [error, setError] = useState('');
   const [isOfflineCache, setIsOfflineCache] = useState(false);
   const [activeTab, setActiveTab] = useState('feed');
@@ -61,26 +66,39 @@ export default function App() {
   const [leftTab, setLeftTab] = useState('feed');
   const [pushEnabled, setPushEnabled] = useState(false);
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
   const showToast = useCallback((text) => {
     setToast(text);
-    setTimeout(() => setToast((curr) => (curr === text ? null : curr)), 3500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 3500);
   }, []);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+
+  const handleUnauthorized = useCallback(() => {
+    clearSession();
+    setUser(null);
+    setMyPredictions([]);
+    showToast('Session expired — please sign in again.');
+  }, [showToast]);
 
   const refreshMatch = useCallback(async () => {
     try {
-      const data = await api.getMatch(MATCH_ID);
+      const data = await api.getMatch(matchId);
       setMatch(data);
       setScorecard(data.scorecard);
       setInningsSummaries(data.inningsSummaries || []);
       setIsOfflineCache(false);
-      saveOfflineMatchCache(MATCH_ID, {
+      saveOfflineMatchCache(matchId, {
         match: data,
         scorecard: data.scorecard,
         inningsSummaries: data.inningsSummaries || [],
       });
     } catch (err) {
-      const cached = loadOfflineMatchCache(MATCH_ID);
+      const cached = loadOfflineMatchCache(matchId);
       if (cached) {
         setMatch(cached.match);
         setScorecard(cached.scorecard);
@@ -90,110 +108,184 @@ export default function App() {
         setError(err.message || 'Unable to load match data');
       }
     }
-  }, []);
+  }, [matchId]);
 
   const refreshLeaderboard = useCallback(async () => {
     try {
-      const data = await api.getLeaderboard(MATCH_ID);
+      const data = await api.getLeaderboard(matchId);
       setLeaderboard(data.leaderboard || []);
     } catch {
       // ignore offline
     }
-  }, []);
+  }, [matchId]);
 
   const refreshMyPredictions = useCallback(async () => {
-    if (!getStoredUser()) {
+    if (!getStoredToken()) {
       setMyPredictions([]);
       return;
     }
     try {
-      const data = await api.getMyPredictions(MATCH_ID);
+      const data = await api.getMyPredictions(matchId);
       setMyPredictions(data.predictions || []);
-    } catch {
-      // ignore
+    } catch (err) {
+      if (err.status === 401) handleUnauthorized();
     }
-  }, []);
+  }, [matchId, handleUnauthorized]);
 
-  // Initial load
+  // Verify stored session once on mount so expired JWTs log out gracefully
+  useEffect(() => {
+    if (!getStoredToken()) return;
+    api.me()
+      .then((res) => {
+        if (res.user) setUser(res.user);
+      })
+      .catch((err) => {
+        if (err.status === 401) handleUnauthorized();
+      });
+  }, [handleUnauthorized]);
+
+  // Initial load & match switch: load snapshot once via REST so reload opens directly on current state
   useEffect(() => {
     let mounted = true;
+    setWsReady(false);
+    setWsInitialSince(0);
+    setBalls([]);
+    setChatMessages([]);
+    setError('');
     (async () => {
       setLoading(true);
+      let snapshotSeq = 0;
       await Promise.all([
-        refreshMatch(),
+        api
+          .getMatch(matchId)
+          .then((data) => {
+            if (!mounted) return;
+            setMatch(data);
+            setScorecard(data.scorecard);
+            setInningsSummaries(data.inningsSummaries || []);
+            setIsOfflineCache(false);
+            snapshotSeq = Math.max(snapshotSeq, data.scorecard?.lastSeq || 0);
+            saveOfflineMatchCache(matchId, {
+              match: data,
+              scorecard: data.scorecard,
+              inningsSummaries: data.inningsSummaries || [],
+            });
+          })
+          .catch((err) => {
+            if (!mounted) return;
+            const cached = loadOfflineMatchCache(matchId);
+            if (cached) {
+              setMatch(cached.match);
+              setScorecard(cached.scorecard);
+              setInningsSummaries(cached.inningsSummaries || []);
+              setIsOfflineCache(true);
+              snapshotSeq = Math.max(snapshotSeq, cached.scorecard?.lastSeq || 0);
+            } else {
+              setError(err.message || 'Unable to load match data');
+            }
+          }),
+        api
+          .getRecentBalls(matchId, 60)
+          .then((d) => {
+            if (!mounted) return;
+            const initialBalls = d.balls || [];
+            setBalls(initialBalls);
+            const lastBallSeq = initialBalls[initialBalls.length - 1]?.seq || 0;
+            snapshotSeq = Math.max(snapshotSeq, d.lastSeq || 0, lastBallSeq);
+          })
+          .catch(() => {}),
         refreshLeaderboard(),
         refreshMyPredictions(),
         api
-          .getChat(MATCH_ID)
+          .getMatches()
+          .then((d) => mounted && setMatchesList(d.matches || []))
+          .catch(() => {}),
+        api
+          .getChat(matchId)
           .then((d) => mounted && setChatMessages(d.messages || []))
           .catch(() => {}),
       ]);
-      if (mounted) setLoading(false);
+      if (mounted) {
+        setWsInitialSince(snapshotSeq);
+        setWsReady(true);
+        setLoading(false);
+      }
     })();
     return () => {
       mounted = false;
     };
-  }, [refreshMatch, refreshLeaderboard, refreshMyPredictions]);
+  }, [matchId, refreshLeaderboard, refreshMyPredictions]);
 
-  // WebSocket hub with gap-free replay
-  const { status: wsStatus, serverId } = useMatchSocket(MATCH_ID, {
-    onBall: (ball) => {
-      setBalls((prev) => {
-        if (prev.some((b) => b.seq === ball.seq)) return prev;
-        const next = [...prev, ball].sort((a, b) => a.seq - b.seq);
-        return next.slice(-150);
-      });
-      if (ball.scoreboard) {
-        setScorecard((prev) => {
-          const merged = { ...(prev || {}), ...ball.scoreboard };
-          saveOfflineMatchCache(MATCH_ID, {
-            match,
-            scorecard: merged,
-            inningsSummaries,
-          });
-          return merged;
+  // WebSocket hub with gap-free replay starting from the REST snapshot seq
+  const { status: wsStatus, serverId } = useMatchSocket(
+    matchId,
+    {
+      onBall: (ball) => {
+        setBalls((prev) => {
+          if (prev.some((b) => b.seq === ball.seq)) return prev;
+          const next = [...prev, ball].sort((a, b) => a.seq - b.seq);
+          return next.slice(-150);
         });
-      }
-      // Refresh full batting/bowling tables when over completes or wicket falls
-      if (ball.isWicket || (ball.isLegal && ball.scoreboard?.legalBalls % 6 === 0)) {
+        if (ball.scoreboard) {
+          setScorecard((prev) => {
+            // Never let a delayed/older ball regress the displayed scoreboard
+            if (prev?.lastSeq && ball.seq < prev.lastSeq) return prev;
+            const merged = { ...(prev || {}), ...ball.scoreboard, lastSeq: ball.seq };
+            saveOfflineMatchCache(matchId, {
+              match,
+              scorecard: merged,
+              inningsSummaries,
+            });
+            return merged;
+          });
+        }
+        // Refresh full batting/bowling tables when over ends, wicket falls, or scorecard tab is visible
+        const scorecardVisible = activeTab === 'scorecard' || leftTab === 'scorecard';
+        if (
+          scorecardVisible ||
+          ball.isWicket ||
+          (ball.isLegal && ball.scoreboard?.legalBalls % 6 === 0)
+        ) {
+          refreshMatch();
+          refreshMyPredictions();
+        }
+      },
+      onCommentary: (evt) => {
+        setBalls((prev) =>
+          prev.map((b) =>
+            b.seq === evt.seq
+              ? { ...b, commentary: evt.commentary, commentarySource: evt.source }
+              : b
+          )
+        );
+      },
+      onChat: (msg) => {
+        setChatMessages((prev) => {
+          if (prev.some((m) => m.id === msg.id)) return prev;
+          return [...prev, msg].slice(-100);
+        });
+      },
+      onLeaderboard: (evt) => {
+        if (evt.leaderboard) {
+          setLeaderboard(evt.leaderboard);
+        } else {
+          refreshLeaderboard();
+        }
+        refreshMyPredictions();
+        showToast(`Over ${evt.over} scored (${evt.actualRuns} runs)! Leaderboard updated.`);
+      },
+      onInningsSummary: (evt) => {
+        setInningsSummaries((prev) => [...prev.slice(-9), evt]);
+        refreshMatch();
+      },
+      onMatchCycle: (evt) => {
+        showToast(evt.message || `New match cycle #${evt.cycle} started!`);
         refreshMatch();
         refreshMyPredictions();
-      }
+      },
     },
-    onCommentary: (evt) => {
-      setBalls((prev) =>
-        prev.map((b) =>
-          b.seq === evt.seq
-            ? { ...b, commentary: evt.commentary, commentarySource: evt.source }
-            : b
-        )
-      );
-    },
-    onChat: (msg) => {
-      setChatMessages((prev) => {
-        if (prev.some((m) => m.id === msg.id)) return prev;
-        return [...prev, msg].slice(-100);
-      });
-    },
-    onLeaderboard: (evt) => {
-      if (evt.leaderboard) {
-        setLeaderboard(evt.leaderboard);
-      } else {
-        refreshLeaderboard();
-      }
-      refreshMyPredictions();
-      showToast(`Over ${evt.over} scored (${evt.actualRuns} runs)! Leaderboard updated.`);
-    },
-    onInningsSummary: (evt) => {
-      setInningsSummaries((prev) => [...prev.slice(-9), evt]);
-      refreshMatch();
-    },
-    onMatchCycle: (evt) => {
-      showToast(evt.message || `New match cycle #${evt.cycle} started!`);
-      refreshMatch();
-      refreshMyPredictions();
-    },
-  });
+    { enabled: wsReady, initialSince: wsInitialSince }
+  );
 
   const handleAuthSuccess = (token, newUser) => {
     setSession(token, newUser);
@@ -217,15 +309,16 @@ export default function App() {
 
     try {
       const keyData = await api.getPushPublicKey();
-      const permission = await Notification.requestPermission();
-      if (permission !== 'granted') {
-        showToast('Notification permission denied.');
+      if (!keyData.configured || !keyData.publicKey) {
+        setPushEnabled(false);
+        showToast('Web Push is not configured on the server yet (missing VAPID keys).');
         return;
       }
 
-      if (!keyData.configured || !keyData.publicKey) {
-        setPushEnabled(true);
-        showToast('Wicket alerts enabled (configure VAPID keys on server for background push).');
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setPushEnabled(false);
+        showToast('Notification permission denied.');
         return;
       }
 
@@ -235,7 +328,7 @@ export default function App() {
         applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
       });
 
-      await api.subscribePush({ matchId: MATCH_ID, subscription: sub.toJSON() });
+      await api.subscribePush({ matchId, subscription: sub.toJSON() });
       setPushEnabled(true);
       showToast('Wicket push notifications enabled!');
     } catch (err) {
@@ -258,6 +351,9 @@ export default function App() {
     <div className="min-h-screen bg-stadium-950 text-slate-100 pb-20 lg:pb-8">
       <ScoreboardHeader
         match={match}
+        matches={matchesList}
+        matchId={matchId}
+        onSelectMatch={setMatchId}
         scorecard={scorecard}
         wsStatus={wsStatus}
         serverId={serverId}
@@ -281,7 +377,7 @@ export default function App() {
       <main className="mx-auto max-w-6xl px-4 pt-4">
         {user?.role === 'admin' && (
           <AdminBar
-            matchId={MATCH_ID}
+            matchId={matchId}
             isRunning={Boolean(match?.simulatorRunning)}
             onActionDone={(action, res) => {
               if (action === 'start' || action === 'stop') {
@@ -307,7 +403,7 @@ export default function App() {
           {activeTab === 'scorecard' && <ScorecardPanel scorecard={scorecard} />}
           {activeTab === 'predict' && (
             <PredictionsPanel
-              matchId={MATCH_ID}
+              matchId={matchId}
               scorecard={scorecard}
               user={user}
               myPredictions={myPredictions}
@@ -318,14 +414,14 @@ export default function App() {
           )}
           {activeTab === 'chat' && (
             <ChatPanel
-              matchId={MATCH_ID}
+              matchId={matchId}
               user={user}
               messages={chatMessages}
               onMessageSent={handleChatSent}
               onOpenAuth={() => setAuthOpen(true)}
             />
           )}
-          {activeTab === 'ask' && <AskPanel matchId={MATCH_ID} />}
+          {activeTab === 'ask' && <AskPanel matchId={matchId} />}
         </div>
 
         {/* Desktop 2-column stadium command centre */}
@@ -413,7 +509,7 @@ export default function App() {
             <div className="sticky top-36">
               {rightTab === 'predict' && (
                 <PredictionsPanel
-                  matchId={MATCH_ID}
+                  matchId={matchId}
                   scorecard={scorecard}
                   user={user}
                   myPredictions={myPredictions}
@@ -424,14 +520,14 @@ export default function App() {
               )}
               {rightTab === 'chat' && (
                 <ChatPanel
-                  matchId={MATCH_ID}
+                  matchId={matchId}
                   user={user}
                   messages={chatMessages}
                   onMessageSent={handleChatSent}
                   onOpenAuth={() => setAuthOpen(true)}
                 />
               )}
-              {rightTab === 'ask' && <AskPanel matchId={MATCH_ID} />}
+              {rightTab === 'ask' && <AskPanel matchId={matchId} />}
             </div>
           </div>
         </div>

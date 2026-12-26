@@ -415,6 +415,7 @@ export function buildMatchFactPack(scorecard, match = null) {
     inningsSummaries: scorecard.inningsList.map((inn) => ({
       innings: inn.innings,
       battingTeam: inn.battingTeam,
+      bowlingTeam: inn.bowlingTeam,
       runs: inn.runs,
       wickets: inn.wickets,
       overs: inn.overs,

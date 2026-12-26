@@ -17,6 +17,11 @@ export function AskPanel({ matchId }) {
   const [listening, setListening] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
   const recognitionRef = useRef(null);
+  const endRef = useRef(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [history.length, loading]);
 
   useEffect(() => {
     const SpeechRecognition =
@@ -157,7 +162,11 @@ export function AskPanel({ matchId }) {
                       <p>{item.answer}</p>
                       <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-500">
                         <span>
-                          {item.source === 'gemini' ? 'Gemini AI' : 'Verified stats engine'}
+                          {item.source === 'gemini'
+                            ? 'Gemini AI'
+                            : item.source === 'groq'
+                              ? 'Groq AI'
+                              : 'Verified stats engine'}
                         </span>
                         {item.refused && (
                           <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
@@ -172,6 +181,7 @@ export function AskPanel({ matchId }) {
             </div>
           ))
         )}
+        <div ref={endRef} />
       </div>
 
       {/* Input */}

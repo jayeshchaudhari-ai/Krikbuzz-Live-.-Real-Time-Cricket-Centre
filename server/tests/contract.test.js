@@ -266,4 +266,50 @@ describe('Krikbuzz Live contract & realtime suite', () => {
     assert.equal(res2.body.refused, true);
     assert.match(res2.body.answer, /don't have enough data/i);
   });
+
+  it('Additional endpoints: /auth/me, /matches, /matches/:id, /predictions/me, /chat GET, and G2 innings summary', async () => {
+    const me = await request(server)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${fanToken}`)
+      .expect(200);
+    assert.equal(me.body.user.role, 'fan');
+
+    const matchesRes = await request(server).get('/api/matches').expect(200);
+    assert.ok(Array.isArray(matchesRes.body.matches));
+    assert.ok(matchesRes.body.matches.some((m) => m.matchId === 'demo'));
+
+    const matchRes = await request(server).get('/api/matches/demo').expect(200);
+    assert.equal(matchRes.body.matchId, 'demo');
+    assert.ok(matchRes.body.scorecard);
+
+    const myPreds = await request(server)
+      .get('/api/matches/demo/predictions/me')
+      .set('Authorization', `Bearer ${fanToken}`)
+      .expect(200);
+    assert.ok(myPreds.body.predictions.length >= 1);
+
+    const chatHist = await request(server).get('/api/matches/demo/chat').expect(200);
+    assert.ok(chatHist.body.messages.length >= 1);
+
+    // Complete remaining legal balls of innings 1 (demo = 5 overs = 30 legal balls; currently at 7)
+    for (let i = 0; i < 23; i += 1) {
+      await request(server)
+        .post('/api/matches/demo/simulate')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ action: 'step', outcome: 'one', skipAI: true })
+        .expect(201);
+    }
+
+    let hasSummary = false;
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
+      const m = await request(server).get('/api/matches/demo').expect(200);
+      if ((m.body.inningsSummaries || []).some((s) => s.innings === 1 && s.highlights?.length === 3)) {
+        hasSummary = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.ok(hasSummary, 'Expected innings 1 AI summary with 3 highlights');
+  });
 });

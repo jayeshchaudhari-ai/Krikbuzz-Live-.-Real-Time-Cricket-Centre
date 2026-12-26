@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import mongoose from 'mongoose';
 import authRoutes from './routes/auth.js';
 import matchRoutes from './routes/matches.js';
 import { PushSubscription } from './models/PushSubscription.js';
@@ -23,11 +24,15 @@ export function createApp() {
 
   // Required contract: GET /api/health -> { "status": "ok" }
   app.get('/api/health', (_req, res) => {
-    res.json({
-      status: 'ok',
+    const dbReady = mongoose.connection.readyState === 1;
+    const statusCode = dbReady ? 200 : 503;
+    res.status(statusCode).json({
+      status: dbReady ? 'ok' : 'degraded',
+      db: dbReady ? 'connected' : 'disconnected',
       serverId: config.serverId,
       redis: pubsub.usingRedis,
       gemini: Boolean(config.geminiApiKey),
+      groq: Boolean(config.groqApiKey),
     });
   });
 

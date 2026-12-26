@@ -95,7 +95,7 @@ const ballSchema = new mongoose.Schema(
     },
     commentarySource: {
       type: String,
-      enum: [null, 'gemini', 'fallback'],
+      enum: [null, 'gemini', 'groq', 'fallback'],
       default: null,
     },
     scoreboard: {
@@ -106,14 +106,11 @@ const ballSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
-    externalId: { type: String, default: undefined }
   },
   { versionKey: false }
 );
 
-
 ballSchema.index({ matchId: 1, seq: 1 }, { unique: true });
 ballSchema.index({ matchId: 1, cycle: 1, innings: 1, over: 1 });
-ballSchema.index({ matchId: 1, externalId: 1 }, { unique: true, sparse: true });
 
 export const Ball = mongoose.model('Ball', ballSchema);

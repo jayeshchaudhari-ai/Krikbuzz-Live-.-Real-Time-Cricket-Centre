@@ -21,10 +21,27 @@ export const config = {
   simulatorIntervalMs: Number(process.env.SIMULATOR_INTERVAL_MS || 2500),
   demoOversPerInnings: Number(process.env.DEMO_OVERS_PER_INNINGS || 5),
   geminiApiKey: process.env.GEMINI_API_KEY || '',
-  geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+  geminiMaxRpm: Number(process.env.GEMINI_MAX_RPM || 12),
+  geminiCommentaryMaxRpm: Number(process.env.GEMINI_COMMENTARY_MAX_RPM || 8),
+  groqApiKey: process.env.GROQ_API_KEY || '',
+  groqModel: process.env.GROQ_MODEL || 'openai/gpt-oss-20b',
+  groqMaxRpm: Number(process.env.GROQ_MAX_RPM || 18),
+  groqCommentaryMaxRpm: Number(process.env.GROQ_COMMENTARY_MAX_RPM || 10),
+  aiCommentaryEnabled: process.env.AI_COMMENTARY_ENABLED === 'true',
+  aiInningsSummaryEnabled: process.env.AI_INNINGS_SUMMARY_ENABLED === 'true',
   vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
   vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
   vapidSubject: process.env.VAPID_SUBJECT || 'mailto:admin@krikbuzz.live',
   rateLimitMax: 5,
   rateLimitWindowMs: 10_000,
 };
+
+if (process.env.NODE_ENV === 'production') {
+  if (config.jwtSecret === 'dev-krikbuzz-jwt-secret-change-me') {
+    console.warn('[config] WARNING: Using default JWT_SECRET in production. Set JWT_SECRET env var.');
+  }
+  if (config.adminPassword === 'AdminPass123!') {
+    console.warn('[config] WARNING: Using default ADMIN_PASSWORD in production. Set ADMIN_PASSWORD env var.');
+  }
+}

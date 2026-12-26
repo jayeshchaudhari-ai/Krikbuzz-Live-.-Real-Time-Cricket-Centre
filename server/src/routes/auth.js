@@ -2,11 +2,17 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { User } from '../models/User.js';
 import { signToken, requireAuth } from '../middleware/auth.js';
+import { checkRateLimit } from '../services/rateLimit.js';
 
 const router = Router();
 
 router.post('/signup', async (req, res, next) => {
   try {
+    const rl = await checkRateLimit(`auth:signup:${req.ip || 'anon'}`, 10, 60_000);
+    if (!rl.allowed) {
+      return res.status(429).json({ error: 'Too many signup attempts. Please try again shortly.' });
+    }
+
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
     const name = String(req.body?.name || '').trim();
@@ -51,6 +57,11 @@ router.post('/signup', async (req, res, next) => {
 
 router.post('/login', async (req, res, next) => {
   try {
+    const rl = await checkRateLimit(`auth:login:${req.ip || 'anon'}`, 15, 60_000);
+    if (!rl.allowed) {
+      return res.status(429).json({ error: 'Too many login attempts. Please try again shortly.' });
+    }
+
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
 

@@ -252,6 +252,14 @@ async function scoreCompletedOver(matchId, cycle, innings, over, overRuns) {
   return true;
 }
 
+const RELEASE_LOCK_LUA = `
+if redis.call("get", KEYS[1]) == ARGV[1] then
+  return redis.call("del", KEYS[1])
+else
+  return 0
+end
+`;
+
 class MatchSimulator {
   constructor() {
     this.timers = new Map();
@@ -259,13 +267,46 @@ class MatchSimulator {
     this.cooldownTicks = new Map();
   }
 
+  async _acquireLock(matchId) {
+    if (this.locks.has(matchId)) return null;
+    this.locks.add(matchId);
+
+    const redis = pubsub.getRedisClient();
+    if (!redis) {
+      return { matchId, redis: null, token: null };
+    }
+
+    const token = `${config.serverId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const lockKey = `krikbuzz:simlock:${matchId}`;
+    try {
+      const ok = await redis.set(lockKey, token, 'PX', 10_000, 'NX');
+      if (ok !== 'OK') {
+        this.locks.delete(matchId);
+        return null;
+      }
+      return { matchId, redis, lockKey, token };
+    } catch {
+      return { matchId, redis: null, token: null };
+    }
+  }
+
+  async _releaseLock(handle) {
+    if (!handle) return;
+    if (handle.redis && handle.lockKey && handle.token) {
+      await handle.redis
+        .eval(RELEASE_LOCK_LUA, 1, handle.lockKey, handle.token)
+        .catch(() => {});
+    }
+    this.locks.delete(handle.matchId);
+  }
+
   /**
    * Simulates exactly one delivery for matchId (or advances cycle when completed + loopForever).
    * Broadcasts the ball immediately BEFORE running async Gemini commentary so live feed is never blocked.
    */
   async stepBall(matchId, options = {}) {
-    if (this.locks.has(matchId)) return null;
-    this.locks.add(matchId);
+    const lockHandle = await this._acquireLock(matchId);
+    if (!lockHandle) return null;
 
     try {
       const match = await Match.findOne({ matchId });
@@ -426,7 +467,7 @@ class MatchSimulator {
 
       return savedBall;
     } finally {
-      this.locks.delete(matchId);
+      await this._releaseLock(lockHandle);
     }
   }
 

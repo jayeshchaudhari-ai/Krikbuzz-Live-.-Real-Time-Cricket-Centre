@@ -1,6 +1,7 @@
 const TOKEN_KEY = 'krikbuzz_token';
 const USER_KEY = 'krikbuzz_user';
 const CACHE_PREFIX = 'krikbuzz_scorecard_';
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
 
 export function getStoredToken() {
   try {
@@ -74,7 +75,8 @@ async function request(path, options = {}) {
     ...(options.headers || {}),
   };
 
-  const res = await fetch(path, {
+  const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
+  const res = await fetch(url, {
     ...options,
     headers,
   });
@@ -95,6 +97,8 @@ export const api = {
   getMatch: (id) => request(`/api/matches/${encodeURIComponent(id)}`),
   getBalls: (id, since = 0) =>
     request(`/api/matches/${encodeURIComponent(id)}/balls?since=${since}`),
+  getRecentBalls: (id, tail = 60) =>
+    request(`/api/matches/${encodeURIComponent(id)}/balls?tail=${tail}`),
   submitPrediction: (id, body) =>
     request(`/api/matches/${encodeURIComponent(id)}/predictions`, {
       method: 'POST',

@@ -13,7 +13,7 @@ flowchart LR
     API --> Mongo
     API --> Redis
     Redis --> WS
-    Sim -.->|Async non-blocking| Gemini["Gemini 2.5 Flash"]
+    Sim -.->|Async non-blocking| Gemini["Gemini 3.5 Flash-Lite"]
     API -->|Moderation & Grounded Ask| Gemini
 ```
 
@@ -24,12 +24,12 @@ flowchart LR
 - **M4 Predictions & Leaderboard:** Predict `0-5`, `6-10`, or `11+` runs for the next over. Locked once the over begins, unique Mongo index prevents double predictions, automatic scoring (`10` exact, `3` adjacent, `0` opposite), live WS leaderboard updates.
 - **M5 Fan Chat:** Real-time chat with Redis sliding-window rate limit (**5 msgs / 10s → HTTP 429**) and 2-layer moderation (fast abuse filter + Gemini classification → **HTTP 422**).
 - **M6 Grounded AI:**
-  - *(a)* Non-blocking 1-line commentary emitted asynchronously after the ball is broadcast.
-  - *(b)* "Ask the match" sends only a deterministic JSON fact pack to Gemini, enforces a post-generation numeric grounding guardrail, and refuses unanswerable questions.
+  - *(a)* Non-blocking 1-line commentary emitted asynchronously after the ball is broadcast, validated with `areNumbersGrounded()` against the ball fact JSON.
+  - *(b)* "Ask the match" sends only a deterministic JSON fact pack to Gemini, enforces a post-generation numeric grounding guardrail, supports rich deterministic fallbacks (player stats, boundaries, fall of wickets, innings scores), and refuses unanswerable questions.
 - **M7 Mobile-First Quality:** Responsive stadium UI, bottom nav on mobile, 2-column desktop view, loading/empty/error states, ARIA live regions, keyboard-accessible modal.
 - **G1 Horizontal Scaling:** `docker-compose.yml` `--profile scale` launches `server-2` on port `4001` sharing live match events with `server-1` (`4000`) via Redis Pub/Sub.
 - **G2 AI Innings Summary:** Generates 3 grounded highlights when each innings finishes.
-- **Bonus (+30 pts):** Offline PWA scorecard (`vite-plugin-pwa` + `localStorage` fallback), Web Push wicket notifications (`/api/push/*`), and Voice "Ask the match" (Web Speech API).
+- **Bonus (+30 pts):** Offline PWA scorecard (`vite-plugin-pwa` + `localStorage` fallback + PNG icons), Web Push wicket notifications (`/api/push/*` + `public/sw-push.js` Workbox `importScripts`), and Voice "Ask the match" (Web Speech API).
 
 ## Quick Start
 

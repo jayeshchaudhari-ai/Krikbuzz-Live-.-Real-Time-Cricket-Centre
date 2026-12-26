@@ -122,4 +122,79 @@ describe('scorecard math & prediction scoring', () => {
     assert.match(comm, /SIX/);
     assert.match(comm, /Kohli/);
   });
+
+  it('answers player-specific, boundary, fall-of-wickets, and innings-score questions in fallback mode', () => {
+    const factPack = buildMatchFactPack({
+      title: 'IND vs AUS',
+      oversPerInnings: 5,
+      currentInnings: 1,
+      battingTeam: 'India',
+      bowlingTeam: 'Australia',
+      runs: 24,
+      wickets: 1,
+      overs: '1.0',
+      runRate: 24,
+      extras: { wides: 0, noballs: 0, byes: 0, legbyes: 0, total: 0 },
+      target: null,
+      runsNeeded: null,
+      ballsRemaining: 24,
+      requiredRunRate: null,
+      result: null,
+      topScorer: { name: 'Rohit Sharma', team: 'India', runs: 14, balls: 4, fours: 2, sixes: 1, strikeRate: 350, out: false },
+      topBowler: { name: 'Pat Cummins', team: 'Australia', wickets: 1, runsConceded: 24, overs: '1.0', economy: 24 },
+      inningsList: [
+        {
+          innings: 1,
+          battingTeam: 'India',
+          bowlingTeam: 'Australia',
+          runs: 24,
+          wickets: 1,
+          overs: '1.0',
+          runRate: 24,
+          extras: { wides: 0, noballs: 0, byes: 0, legbyes: 0, total: 0 },
+          batting: [
+            { name: 'Rohit Sharma', runs: 14, balls: 4, fours: 2, sixes: 1, strikeRate: 350, dismissal: 'not out' },
+            { name: 'Virat Kohli', runs: 10, balls: 2, fours: 1, sixes: 1, strikeRate: 500, dismissal: 'bowled b Pat Cummins' },
+          ],
+          bowling: [
+            { name: 'Pat Cummins', overs: '1.0', runsConceded: 24, wickets: 1, economy: 24 },
+          ],
+          fallOfWickets: [
+            { wicketNumber: 1, score: 24, over: '1.0', batter: 'Virat Kohli', bowler: 'Pat Cummins' },
+          ],
+        },
+      ],
+      currentInningsData: { overSummaries: [] },
+    });
+
+    const kohli = fallbackAnswerQuestion('How many runs did Virat Kohli score?', factPack);
+    assert.equal(kohli.refused, false);
+    assert.match(kohli.answer, /Virat Kohli/);
+    assert.match(kohli.answer, /10 runs/);
+
+    const cummins = fallbackAnswerQuestion('What are Pat Cummins bowling figures?', factPack);
+    assert.equal(cummins.refused, false);
+    assert.match(cummins.answer, /Pat Cummins/);
+    assert.match(cummins.answer, /1 wicket/);
+
+    const boundaries = fallbackAnswerQuestion('How many fours and sixes?', factPack);
+    assert.equal(boundaries.refused, false);
+    assert.match(boundaries.answer, /3 fours/);
+    assert.match(boundaries.answer, /2 sixes/);
+
+    const fow = fallbackAnswerQuestion('Show fall of wickets', factPack);
+    assert.equal(fow.refused, false);
+    assert.match(fow.answer, /Virat Kohli/);
+
+    const inn1 = fallbackAnswerQuestion('What was the 1st innings score?', factPack);
+    assert.equal(inn1.refused, false);
+    assert.match(inn1.answer, /24\/1/);
+
+    const speedCheck = areNumbersGrounded('148 kmph thunderbolt from Starc!', {
+      over: '1.1',
+      runsOffBat: 0,
+      totalRuns: 0,
+    });
+    assert.equal(speedCheck, false);
+  });
 });

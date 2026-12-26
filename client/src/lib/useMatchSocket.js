@@ -4,26 +4,43 @@ import { useEffect, useRef, useState } from 'react';
  * Native WebSocket hook with automatic reconnect, jittered backoff,
  * and gap-free replay via /ws?matchId=<id>&since=<lastSeq>.
  */
-export function useMatchSocket(matchId, handlers = {}) {
+export function useMatchSocket(
+  matchId,
+  handlers = {},
+  { enabled = true, initialSince = 0 } = {}
+) {
   const [status, setStatus] = useState('connecting'); // connecting | live | reconnecting | offline
-  const [lastSeq, setLastSeq] = useState(0);
+  const [lastSeq, setLastSeq] = useState(initialSince);
   const [serverId, setServerId] = useState(null);
 
-  const lastSeqRef = useRef(0);
+  const lastSeqRef = useRef(initialSince);
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
 
   useEffect(() => {
+    if (!enabled) {
+      setStatus(navigator.onLine ? 'connecting' : 'offline');
+      return undefined;
+    }
+
     let active = true;
     let socket = null;
     let retryTimer = null;
     let attempt = 0;
 
-    // Reset sequence only when switching matchId
-    lastSeqRef.current = 0;
-    setLastSeq(0);
+    // Start from the REST snapshot's lastSeq so page reload doesn't replay old history
+    const startSeq = Number.isInteger(initialSince) && initialSince > 0 ? initialSince : 0;
+    lastSeqRef.current = startSeq;
+    setLastSeq(startSeq);
 
     const buildWsUrl = () => {
+      const configuredBase = (import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '');
+      if (configuredBase) {
+        const wsEndpoint = configuredBase.endsWith('/ws')
+          ? configuredBase
+          : `${configuredBase}/ws`;
+        return `${wsEndpoint}?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
+      }
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       return `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(
         matchId
@@ -132,7 +149,7 @@ export function useMatchSocket(matchId, handlers = {}) {
         socket.close();
       }
     };
-  }, [matchId]);
+  }, [matchId, enabled, initialSince]);
 
   return { status, lastSeq, serverId };
 }

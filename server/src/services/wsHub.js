@@ -49,16 +49,37 @@ export function attachWsHub(httpServer) {
   const rooms = new Map();
   // matchId -> unsubscribe function from pubsub
   const roomUnsubs = new Map();
+  // matchId -> pending ensureRoom promise (prevents subscribe/unsubscribe races)
+  const roomPending = new Map();
 
   async function ensureRoom(matchId) {
     if (!rooms.has(matchId)) {
       rooms.set(matchId, new Set());
     }
     if (!roomUnsubs.has(matchId)) {
-      const unsub = await pubsub.subscribe(matchId, (event) => {
-        fanOut(matchId, event);
-      });
-      roomUnsubs.set(matchId, unsub);
+      if (!roomPending.has(matchId)) {
+        const subPromise = pubsub
+          .subscribe(matchId, (event) => {
+            fanOut(matchId, event);
+          })
+          .then((unsub) => {
+            // If room was deleted while subscribing, immediately unsubscribe
+            if (!rooms.has(matchId) || rooms.get(matchId).size === 0) {
+              unsub();
+              roomUnsubs.delete(matchId);
+            } else {
+              roomUnsubs.set(matchId, unsub);
+            }
+          })
+          .finally(() => {
+            roomPending.delete(matchId);
+          });
+        roomPending.set(matchId, subPromise);
+      }
+      await roomPending.get(matchId);
+    }
+    if (!rooms.has(matchId)) {
+      rooms.set(matchId, new Set());
     }
     return rooms.get(matchId);
   }
@@ -127,7 +148,12 @@ export function attachWsHub(httpServer) {
       isAlive: true,
     };
 
-    const room = await ensureRoom(matchId);
+    // Add client synchronously before any await so rapid churn cannot orphan/delete its room
+    let room = rooms.get(matchId);
+    if (!room) {
+      room = new Set();
+      rooms.set(matchId, room);
+    }
     room.add(client);
 
     ws.on('pong', () => {
@@ -135,13 +161,16 @@ export function attachWsHub(httpServer) {
     });
 
     ws.on('close', () => {
-      room.delete(client);
-      if (room.size === 0) {
-        rooms.delete(matchId);
-        const unsub = roomUnsubs.get(matchId);
-        if (unsub) {
-          unsub();
-          roomUnsubs.delete(matchId);
+      const activeRoom = rooms.get(matchId);
+      if (activeRoom) {
+        activeRoom.delete(client);
+        if (activeRoom.size === 0 && !roomPending.has(matchId)) {
+          rooms.delete(matchId);
+          const unsub = roomUnsubs.get(matchId);
+          if (unsub) {
+            unsub();
+            roomUnsubs.delete(matchId);
+          }
         }
       }
     });
@@ -151,6 +180,8 @@ export function attachWsHub(httpServer) {
     });
 
     try {
+      await ensureRoom(matchId);
+
       // Welcome handshake (non-ball control frame)
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(

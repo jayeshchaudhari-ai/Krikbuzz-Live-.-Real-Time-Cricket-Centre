@@ -21,7 +21,7 @@ const inningsSummarySchema = new mongoose.Schema(
     overs: { type: String, required: true },
     runRate: { type: Number, required: true },
     highlights: [{ type: String }],
-    source: { type: String, enum: ['gemini', 'fallback'], default: 'fallback' },
+    source: { type: String, enum: ['gemini', 'groq', 'fallback'], default: 'fallback' },
     generatedAt: { type: Date, default: Date.now },
   },
   { _id: false }

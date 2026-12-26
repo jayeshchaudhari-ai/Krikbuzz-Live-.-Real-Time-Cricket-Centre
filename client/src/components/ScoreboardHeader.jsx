@@ -30,6 +30,9 @@ function StatusBadge({ status }) {
 
 export function ScoreboardHeader({
   match,
+  matches = [],
+  matchId,
+  onSelectMatch,
   scorecard,
   wsStatus,
   serverId,
@@ -73,6 +76,20 @@ export function ScoreboardHeader({
                 {match?.title || 'Loading match…'}
                 {serverId ? ` · ${serverId}` : ''}
               </p>
+              {matches.length > 1 && onSelectMatch && (
+                <select
+                  aria-label="Select match"
+                  value={matchId}
+                  onChange={(e) => onSelectMatch(e.target.value)}
+                  className="mt-1 rounded border border-slate-700 bg-stadium-900 px-1.5 py-0.5 text-[11px] text-slate-200 focus:border-emerald-400 focus:outline-none"
+                >
+                  {matches.map((m) => (
+                    <option key={m.matchId} value={m.matchId}>
+                      {m.title}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
 

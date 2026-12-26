@@ -100,17 +100,46 @@ router.get('/:id/balls', async (req, res, next) => {
     }
 
     const rawSince = req.query.since;
+    const rawTail = req.query.tail;
+
+    // Fast initial-load tail mode (does not change default ?since=<seq> contract)
+    if ((rawSince === undefined || rawSince === '') && rawTail !== undefined && rawTail !== '') {
+      const tail = Number(rawTail);
+      if (!Number.isInteger(tail) || tail < 1) {
+        return res.status(400).json({ error: 'tail must be a positive integer' });
+      }
+      const latest = await Ball.find({ matchId })
+        .sort({ seq: -1 })
+        .limit(Math.min(tail, 200))
+        .lean();
+      const balls = latest.reverse();
+      return res.json({
+        matchId,
+        since: 0,
+        lastSeq: match.lastSeq || balls[balls.length - 1]?.seq || 0,
+        balls,
+      });
+    }
+
     const since = rawSince !== undefined && rawSince !== '' ? Number(rawSince) : 0;
     if (!Number.isFinite(since) || since < 0) {
       return res.status(400).json({ error: 'since must be a non-negative integer' });
     }
 
-    const balls = await Ball.find({
+    const query = Ball.find({
       matchId,
       seq: { $gt: Math.floor(since) },
-    })
-      .sort({ seq: 1 })
-      .lean();
+    }).sort({ seq: 1 });
+
+    // Optional limit for large replay pagination; omitted by default so contract tests get every ball after seq
+    if (req.query.limit !== undefined && req.query.limit !== '') {
+      const limit = Number(req.query.limit);
+      if (Number.isInteger(limit) && limit > 0) {
+        query.limit(Math.min(limit, 500));
+      }
+    }
+
+    const balls = await query.lean();
 
     return res.json({
       matchId,
@@ -352,6 +381,13 @@ router.post('/:id/ask', async (req, res, next) => {
     }
     if (question.length > 300) {
       return res.status(400).json({ error: 'question must be 300 characters or fewer' });
+    }
+
+    const rl = await checkRateLimit(`ask:${req.ip || 'anon'}`, 20, 60_000);
+    if (!rl.allowed) {
+      return res.status(429).json({
+        error: 'Too many Ask the Match questions. Please wait a moment and try again.',
+      });
     }
 
     const data = await loadMatchWithScorecard(matchId);
