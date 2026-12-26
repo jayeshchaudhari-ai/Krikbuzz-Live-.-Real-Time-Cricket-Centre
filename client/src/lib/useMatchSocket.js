@@ -34,8 +34,15 @@ export function useMatchSocket(
     setLastSeq(startSeq);
 
     const buildWsUrl = () => {
-      const configuredBase = (import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '');
+      let configuredBase = (import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '');
       if (configuredBase) {
+        // Prevent Mixed Content blocks if an HTTPS page accidentally sets ws:// or http://
+        if (window.location.protocol === 'https:') {
+          configuredBase = configuredBase
+            .replace(/^ws:\/\//i, 'wss://')
+            .replace(/^http:\/\//i, 'https://')
+            .replace(/^https:\/\//i, 'wss://');
+        }
         const wsEndpoint = configuredBase.endsWith('/ws')
           ? configuredBase
           : `${configuredBase}/ws`;
