@@ -9,6 +9,7 @@ A real-time, mobile-first cricket match centre with a native WebSocket hub, gap-
 | **Web App (Vercel)** | https://krikbuzz-live-real-time-cricket-cen.vercel.app |
 | **API & WebSocket Server (Render)** | https://krikbuzz-live-real-time-cricket-centre.onrender.com |
 | **Health Check** | https://krikbuzz-live-real-time-cricket-centre.onrender.com/api/health |
+| **Architecture & Data Model** | [ARCHITECTURE.md](./ARCHITECTURE.md) |
 | **WebSocket Endpoint** | `wss://krikbuzz-live-real-time-cricket-centre.onrender.com/ws?matchId=demo&since=0` |
 | **GitHub Repository** | https://github.com/jayeshchaudhari-ai/Krikbuzz-Live-.-Real-Time-Cricket-Centre |
 
@@ -163,6 +164,41 @@ Verified results:
 *(To load-test the deployed backend: `$env:WS_URL="wss://krikbuzz-live-real-time-cricket-centre.onrender.com/ws"; $env:API_URL="https://krikbuzz-live-real-time-cricket-centre.onrender.com"; npm run test:load`)*
 
 ---
+
+## Feature Status
+
+| Requirement | Status | Notes |
+| :--- | :--- | :--- |
+| **M1** Auth & roles (`fan` / `admin`) | Complete | Bcrypt, Bearer JWT, server-enforced `401`/`403`, signup forces `fan` |
+| **M2** Sequenced live feed & scorecard | Complete | Atomic `seq`, legal-ball overs, CRR/RRR, batting/bowling tables, FOW |
+| **M3** Realtime WS fan-out & replay | Complete | 50-client load test: `4ms` spread, `10/10` gap-free reconnect replay |
+| **M4** Over predictions & leaderboard | Complete | Locked on over start (`409`), unique index, `10`/`3`/`0` scoring, podium UI |
+| **M5** Fan chat, rate limit & AI mod | Complete | Live WS, `5/10s` (`429`), rule + live Groq AI moderation (`422`) |
+| **M6a** Ball commentary (non-blocking) | Complete | Grounded per-ball line; toggle live LLM via `AI_COMMENTARY_ENABLED=true` |
+| **M6b** Grounded "Ask the match" | Complete | Live Groq AI + JSON fact pack + numeric guardrail + refusal |
+| **M7** Product quality & a11y | Complete | Mobile-first, Light/Dark mode, over chart, crease strip, filters, ARIA |
+| **G1** 2-instance Redis Pub/Sub | Ready (optional) | Code + `docker compose --profile scale` + Lua sim lock |
+| **G2** AI innings summary (3 highlights) | Complete | Triggered on innings end; toggle live LLM via `AI_INNINGS_SUMMARY_ENABLED=true` |
+| **Bonus** Offline PWA scorecard | Complete | `vite-plugin-pwa`, `localStorage` fallback, `192`/`512` PNG icons |
+| **Bonus** Web Push for wickets | Complete | VAPID backend + `client/public/sw-push.js` + foreground toast fallback |
+| **Bonus** Voice "Ask the match" | Complete | Web Speech API (`en-IN`) in `AskPanel` |
+
+## Test Logins
+
+| Role | Email | Password | Permissions |
+| :--- | :--- | :--- | :--- |
+| **Admin** (local seed / `.env.example`) | `admin@krikbuzz.live` | `AdminPass123!` *(overridden by `ADMIN_PASSWORD` in production)* | All fan features + `POST /api/matches/:id/simulate` (Admin bar) |
+| **Fan** (self-service) | Sign up in the UI or via `POST /api/auth/signup` | Any 6+ character password | Predictions, leaderboard, fan chat, Ask the match |
+
+## AI Usage Log
+
+### AI Tools Used in Development
+- **Antigravity (AI coding assistant):** Used for full-stack code audit against the problem brief, implementing Web Push service worker (`sw-push.js`), Redis distributed simulator lock, WS room churn race fix, Groq/Gemini dual-provider fallback with 429 circuit breaker & RPM budget, snapshot `?tail=60` reload fix, login modal focus-jump fix, Cricbuzz/ESPNcricinfo-inspired UI redesign + Light/Dark mode + Over-by-Over chart, live API/WS testing, and drafting `README.md` / `ARCHITECTURE.md`.
+
+### AI Features Built Into the App (Runtime)
+- **Providers:** Groq (`openai/gpt-oss-20b`, active in production) and Gemini (`gemini-3.5-flash-lite`, optional primary) with automatic fallback.
+- **Guardrails:** Deterministic `computeScorecard()` JSON fact pack, exact refusal message for out-of-scope queries, `areNumbersGrounded()` numeric verification, 429 cooldown circuit breaker, and sliding-window RPM pacing.
+- **Quota trade-off:** Interactive endpoints (`POST /api/matches/:id/chat` moderation and `POST /api/matches/:id/ask` Q&A) always use live AI; high-frequency ball commentary & innings summaries default to grounded deterministic templates (`AI_COMMENTARY_ENABLED=false`, `AI_INNINGS_SUMMARY_ENABLED=false`) to prevent free-tier `429` exhaustion during an always-live 2.5s simulator loop.
 
 ## Walkthrough Prep
 
