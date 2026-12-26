@@ -18,6 +18,7 @@ import {
 import { useMatchSocket } from './lib/useMatchSocket.js';
 import { ScoreboardHeader } from './components/ScoreboardHeader.jsx';
 import { BallFeed } from './components/BallFeed.jsx';
+import { OverRunChart } from './components/OverRunChart.jsx';
 import { ScorecardPanel } from './components/ScorecardPanel.jsx';
 import { PredictionsPanel } from './components/PredictionsPanel.jsx';
 import { ChatPanel } from './components/ChatPanel.jsx';
@@ -65,8 +66,39 @@ export default function App() {
   const [rightTab, setRightTab] = useState('predict');
   const [leftTab, setLeftTab] = useState('feed');
   const [pushEnabled, setPushEnabled] = useState(false);
+  const pushEnabledRef = useRef(false);
+  pushEnabledRef.current = pushEnabled;
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      return localStorage.getItem('krikbuzz_theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+  const [momentFlash, setMomentFlash] = useState(null);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (darkMode) {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem('krikbuzz_theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
+  }, [darkMode]);
+  const momentTimerRef = useRef(null);
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
+
+  const triggerMomentFlash = useCallback((kind, text) => {
+    setMomentFlash({ kind, text });
+    if (momentTimerRef.current) clearTimeout(momentTimerRef.current);
+    momentTimerRef.current = setTimeout(() => setMomentFlash(null), 2400);
+  }, []);
 
   const showToast = useCallback((text) => {
     setToast(text);
@@ -76,6 +108,7 @@ export default function App() {
 
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    if (momentTimerRef.current) clearTimeout(momentTimerRef.current);
   }, []);
 
   const handleUnauthorized = useCallback(() => {
@@ -190,7 +223,16 @@ export default function App() {
             if (!mounted) return;
             const initialBalls = d.balls || [];
             setBalls(initialBalls);
-            const lastBallSeq = initialBalls[initialBalls.length - 1]?.seq || 0;
+            const newest = initialBalls[initialBalls.length - 1];
+            const lastBallSeq = newest?.seq || 0;
+            if (newest?.scoreboard && lastBallSeq > snapshotSeq) {
+              setScorecard((prev) => ({
+                ...(prev || {}),
+                ...newest.scoreboard,
+                currentInnings: newest.scoreboard.currentInnings ?? newest.scoreboard.innings,
+                lastSeq: lastBallSeq,
+              }));
+            }
             snapshotSeq = Math.max(snapshotSeq, d.lastSeq || 0, lastBallSeq);
           })
           .catch(() => {}),
@@ -230,7 +272,12 @@ export default function App() {
           setScorecard((prev) => {
             // Never let a delayed/older ball regress the displayed scoreboard
             if (prev?.lastSeq && ball.seq < prev.lastSeq) return prev;
-            const merged = { ...(prev || {}), ...ball.scoreboard, lastSeq: ball.seq };
+            const merged = {
+              ...(prev || {}),
+              ...ball.scoreboard,
+              currentInnings: ball.scoreboard.currentInnings ?? ball.scoreboard.innings,
+              lastSeq: ball.seq,
+            };
             saveOfflineMatchCache(matchId, {
               match,
               scorecard: merged,
@@ -238,6 +285,14 @@ export default function App() {
             });
             return merged;
           });
+        }
+        // Trigger crisp broadcast moment flash strip for 4s, 6s, and wickets
+        if (ball.isWicket) {
+          triggerMomentFlash('wicket', `WICKET! ${ball.dismissedBatter || ball.batter} OUT (${ball.wicketType || 'out'})`);
+        } else if (ball.runsOffBat === 6) {
+          triggerMomentFlash('six', `MAXIMUM SIX! ${ball.batter} launches ${ball.bowler}`);
+        } else if (ball.runsOffBat === 4) {
+          triggerMomentFlash('four', `FOUR! Cracking boundary by ${ball.batter}`);
         }
         // Refresh full batting/bowling tables when over ends, wicket falls, or scorecard tab is visible
         const scorecardVisible = activeTab === 'scorecard' || leftTab === 'scorecard';
@@ -248,6 +303,28 @@ export default function App() {
         ) {
           refreshMatch();
           refreshMyPredictions();
+        }
+        // Wicket alert: instant in-app toast + deduplicated OS notification when alerts are enabled
+        if (ball.isWicket && pushEnabledRef.current) {
+          const title = ball.scoreboard
+            ? `WICKET! ${ball.scoreboard.battingTeamCode} ${ball.scoreboard.runs}/${ball.scoreboard.wickets}`
+            : 'WICKET!';
+          const body = `${ball.dismissedBatter || ball.batter} out (${ball.wicketType || 'wicket'}) b ${ball.bowler} — ${ball.overDisplay} ov`;
+          showToast(`${title} · ${body}`);
+          if ('serviceWorker' in navigator && Notification.permission === 'granted') {
+            navigator.serviceWorker
+              .getRegistration()
+              .then((reg) =>
+                reg?.showNotification(title, {
+                  body,
+                  icon: '/icon-192.png',
+                  badge: '/icon-192.png',
+                  tag: `wicket-${matchId}-${ball.seq}`,
+                  renotify: true,
+                })
+              )
+              .catch(() => {});
+          }
         }
       },
       onCommentary: (evt) => {
@@ -280,6 +357,7 @@ export default function App() {
       },
       onMatchCycle: (evt) => {
         showToast(evt.message || `New match cycle #${evt.cycle} started!`);
+        setInningsSummaries([]);
         refreshMatch();
         refreshMyPredictions();
       },
@@ -301,13 +379,44 @@ export default function App() {
     showToast('Signed out');
   };
 
+  // Restore existing push subscription state on reload
+  useEffect(() => {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => reg?.pushManager.getSubscription())
+      .then((sub) => {
+        if (sub) setPushEnabled(true);
+      })
+      .catch(() => {});
+  }, []);
+
   const handleTogglePush = async () => {
-    if (!('Notification' in window) || !('serviceWorker' in navigator)) {
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
       showToast('Push notifications are not supported in this browser.');
       return;
     }
 
     try {
+      const reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((_, reject) =>
+          setTimeout(
+            () => reject(new Error('Service worker not ready yet. Reload the page once and try again.')),
+            5000
+          )
+        ),
+      ]);
+
+      // Toggle off cleanly if already subscribed
+      const existing = await reg.pushManager.getSubscription();
+      if (existing && pushEnabled) {
+        await existing.unsubscribe();
+        setPushEnabled(false);
+        showToast('Wicket push notifications disabled.');
+        return;
+      }
+
       const keyData = await api.getPushPublicKey();
       if (!keyData.configured || !keyData.publicKey) {
         setPushEnabled(false);
@@ -318,11 +427,15 @@ export default function App() {
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') {
         setPushEnabled(false);
-        showToast('Notification permission denied.');
+        showToast('Notification permission denied in browser settings.');
         return;
       }
 
-      const reg = await navigator.serviceWorker.ready;
+      // Remove stale subscription if VAPID key changed
+      if (existing) {
+        await existing.unsubscribe().catch(() => {});
+      }
+
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
@@ -331,7 +444,17 @@ export default function App() {
       await api.subscribePush({ matchId, subscription: sub.toJSON() });
       setPushEnabled(true);
       showToast('Wicket push notifications enabled!');
+      // Immediate confirmation notification so the user can verify OS banners aren't muted
+      reg
+        .showNotification('Krikbuzz Live · Wicket Alerts On', {
+          body: 'You will be notified immediately whenever a wicket falls!',
+          icon: '/icon-192.png',
+          badge: '/icon-192.png',
+          tag: 'krikbuzz-push-enabled',
+        })
+        .catch(() => {});
     } catch (err) {
+      setPushEnabled(false);
       showToast(err.message || 'Could not enable push alerts.');
     }
   };
@@ -347,8 +470,13 @@ export default function App() {
     });
   };
 
+  const activeCycle = scorecard?.cycle;
+  const visibleSummaries = activeCycle
+    ? inningsSummaries.filter((s) => !s.cycle || s.cycle === activeCycle)
+    : inningsSummaries;
+
   return (
-    <div className="min-h-screen bg-stadium-950 text-slate-100 pb-20 lg:pb-8">
+    <div className="min-h-screen bg-surface text-slate-900 pb-20 dark:bg-[#0b1117] dark:text-slate-100 lg:pb-8">
       <ScoreboardHeader
         match={match}
         matches={matchesList}
@@ -358,17 +486,24 @@ export default function App() {
         wsStatus={wsStatus}
         serverId={serverId}
         isOfflineCache={isOfflineCache}
+        momentFlash={momentFlash}
         user={user}
         onOpenAuth={() => setAuthOpen(true)}
         onLogout={handleLogout}
         pushEnabled={pushEnabled}
         onTogglePush={handleTogglePush}
+        darkMode={darkMode}
+        onToggleTheme={() => setDarkMode((d) => !d)}
       />
 
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 left-1/2 z-40 -translate-x-1/2 rounded-full border border-emerald-500/40 bg-stadium-900/95 px-4 py-2 text-xs font-semibold text-emerald-200 shadow-xl backdrop-blur lg:bottom-6"
+          className={`fixed bottom-20 left-1/2 z-40 max-w-[92vw] -translate-x-1/2 truncate rounded-full border px-4 py-2 text-xs font-bold shadow-elevated backdrop-blur lg:bottom-6 ${
+            toast.startsWith('WICKET!')
+              ? 'border-rose-500 bg-cricket-wicket text-white'
+              : 'border-pitch-600/20 bg-slate-900/95 text-white'
+          }`}
         >
           {toast}
         </div>
@@ -393,14 +528,22 @@ export default function App() {
         {/* Mobile single-column tabbed view */}
         <div className="lg:hidden">
           {activeTab === 'feed' && (
-            <BallFeed
-              balls={balls}
-              inningsSummaries={inningsSummaries}
-              loading={loading}
-              error={error}
-            />
+            <div className="space-y-3">
+              <OverRunChart scorecard={scorecard} />
+              <BallFeed
+                balls={balls}
+                inningsSummaries={visibleSummaries}
+                loading={loading}
+                error={error}
+              />
+            </div>
           )}
-          {activeTab === 'scorecard' && <ScorecardPanel scorecard={scorecard} />}
+          {activeTab === 'scorecard' && (
+            <div className="space-y-3">
+              <OverRunChart scorecard={scorecard} />
+              <ScorecardPanel scorecard={scorecard} />
+            </div>
+          )}
           {activeTab === 'predict' && (
             <PredictionsPanel
               matchId={matchId}
@@ -424,89 +567,95 @@ export default function App() {
           {activeTab === 'ask' && <AskPanel matchId={matchId} />}
         </div>
 
-        {/* Desktop 2-column stadium command centre */}
+        {/* Desktop 2-column match centre with Cricbuzz-style underline tabs */}
         <div className="hidden lg:grid lg:grid-cols-12 lg:gap-5">
           <div className="col-span-7 space-y-3">
-            <div className="inline-flex rounded-xl border border-slate-800 bg-stadium-900 p-1 text-xs font-semibold">
+            <div className="flex items-center gap-6 border-b border-slate-300/80 px-1 text-sm font-bold dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setLeftTab('feed')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition ${
+                className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 pt-1 transition ${
                   leftTab === 'feed'
-                    ? 'bg-emerald-500 text-stadium-950'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'border-pitch-600 text-pitch-700 dark:border-pitch-400 dark:text-pitch-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                 }`}
               >
-                <Activity className="h-3.5 w-3.5" />
-                Live Ball-by-Ball
+                <Activity className="h-4 w-4" />
+                Live Commentary
               </button>
               <button
                 type="button"
                 onClick={() => setLeftTab('scorecard')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 transition ${
+                className={`inline-flex items-center gap-1.5 border-b-2 pb-2.5 pt-1 transition ${
                   leftTab === 'scorecard'
-                    ? 'bg-emerald-500 text-stadium-950'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'border-pitch-600 text-pitch-700 dark:border-pitch-400 dark:text-pitch-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                 }`}
               >
-                <ClipboardList className="h-3.5 w-3.5" />
+                <ClipboardList className="h-4 w-4" />
                 Full Scorecard
               </button>
             </div>
 
             {leftTab === 'feed' ? (
-              <BallFeed
-                balls={balls}
-                inningsSummaries={inningsSummaries}
-                loading={loading}
-                error={error}
-              />
+              <div className="space-y-3">
+                <OverRunChart scorecard={scorecard} />
+                <BallFeed
+                  balls={balls}
+                  inningsSummaries={visibleSummaries}
+                  loading={loading}
+                  error={error}
+                />
+              </div>
             ) : (
-              <ScorecardPanel scorecard={scorecard} />
+              <div className="space-y-3">
+                <OverRunChart scorecard={scorecard} />
+                <ScorecardPanel scorecard={scorecard} />
+              </div>
             )}
           </div>
 
           <div className="col-span-5 space-y-3">
-            <div className="grid grid-cols-3 rounded-xl border border-slate-800 bg-stadium-900 p-1 text-xs font-semibold">
+            <div className="grid grid-cols-3 border-b border-slate-300/80 text-sm font-bold dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setRightTab('predict')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 transition ${
+                className={`inline-flex items-center justify-center gap-1.5 border-b-2 pb-2.5 pt-1 transition ${
                   rightTab === 'predict'
-                    ? 'bg-emerald-500 text-stadium-950'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'border-pitch-600 text-pitch-700 dark:border-pitch-400 dark:text-pitch-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                 }`}
               >
-                <Target className="h-3.5 w-3.5" />
+                <Target className="h-4 w-4" />
                 Predict
               </button>
               <button
                 type="button"
                 onClick={() => setRightTab('chat')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 transition ${
+                className={`inline-flex items-center justify-center gap-1.5 border-b-2 pb-2.5 pt-1 transition ${
                   rightTab === 'chat'
-                    ? 'bg-emerald-500 text-stadium-950'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'border-pitch-600 text-pitch-700 dark:border-pitch-400 dark:text-pitch-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                 }`}
               >
-                <MessageSquare className="h-3.5 w-3.5" />
-                Chat
+                <MessageSquare className="h-4 w-4" />
+                Fan Chat
               </button>
               <button
                 type="button"
                 onClick={() => setRightTab('ask')}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 transition ${
+                className={`inline-flex items-center justify-center gap-1.5 border-b-2 pb-2.5 pt-1 transition ${
                   rightTab === 'ask'
-                    ? 'bg-violet-500 text-white'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'border-cricket-six text-cricket-six dark:border-violet-400 dark:text-violet-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                 }`}
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <Sparkles className="h-4 w-4" />
                 Ask AI
               </button>
             </div>
 
-            <div className="sticky top-36">
+            <div className="sticky top-[192px]">
               {rightTab === 'predict' && (
                 <PredictionsPanel
                   matchId={matchId}
@@ -536,25 +685,29 @@ export default function App() {
       {/* Mobile bottom tab bar */}
       <nav
         aria-label="Match centre navigation"
-        className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-stadium-950/95 backdrop-blur-xl lg:hidden"
+        className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 shadow-[0_-2px_10px_rgba(15,23,42,0.06)] backdrop-blur dark:border-slate-800 dark:bg-[#131b24]/95 lg:hidden"
       >
         <div className="grid grid-cols-5">
           {MOBILE_TABS.map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
+            const activeText =
+              id === 'ask'
+                ? 'text-cricket-six dark:text-violet-400'
+                : 'text-pitch-700 dark:text-pitch-400';
+            const activeBar = id === 'ask' ? 'bg-cricket-six dark:bg-violet-400' : 'bg-pitch-600 dark:bg-pitch-400';
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
                 aria-current={active ? 'page' : undefined}
-                className={`flex flex-col items-center gap-0.5 py-2.5 text-[10px] font-semibold transition ${
-                  active
-                    ? id === 'ask'
-                      ? 'text-violet-300'
-                      : 'text-emerald-400'
-                    : 'text-slate-400'
+                className={`relative flex flex-col items-center gap-0.5 py-2.5 text-[10px] font-bold transition ${
+                  active ? activeText : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
+                {active && (
+                  <span className={`absolute top-0 h-0.5 w-8 rounded-full ${activeBar}`} />
+                )}
                 <Icon className="h-5 w-5" />
                 <span>{label}</span>
               </button>

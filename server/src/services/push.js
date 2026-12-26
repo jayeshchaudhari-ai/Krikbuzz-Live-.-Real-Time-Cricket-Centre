@@ -45,20 +45,26 @@ export async function notifyWicket(matchId, ball, scoreboard) {
       data: { matchId, seq: ball.seq },
     });
 
-    await Promise.allSettled(
+    const results = await Promise.allSettled(
       subs.map(async (sub) => {
         try {
           await webpush.sendNotification(
             { endpoint: sub.endpoint, keys: sub.keys },
             payload
           );
+          return true;
         } catch (err) {
           if (err.statusCode === 404 || err.statusCode === 410) {
             await PushSubscription.deleteOne({ _id: sub._id }).catch(() => {});
+          } else {
+            console.warn('[push] Send error:', err.statusCode || '', err.message);
           }
+          throw err;
         }
       })
     );
+    const sentCount = results.filter((r) => r.status === 'fulfilled').length;
+    console.log(`[push] Sent wicket alert (${ball.overDisplay} ov) to ${sentCount}/${subs.length} subscriber(s).`);
   } catch (err) {
     console.warn('[push] Wicket notification failed:', err.message);
   }

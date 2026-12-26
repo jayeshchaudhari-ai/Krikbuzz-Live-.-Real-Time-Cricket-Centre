@@ -2,10 +2,14 @@ import WebSocket from 'ws';
 
 /**
  * Standalone 50-client WebSocket fan-out & reconnect replay benchmark.
+ * Reads the current lastSeq first so it works cleanly even on long-running demo matches
+ * with thousands of historical deliveries.
+ *
  * Usage:
  *   WS_URL=ws://localhost:4000/ws API_URL=http://localhost:4000 CLIENT_COUNT=50 node tests/loadtest.js
  */
 const WS_URL = process.env.WS_URL || 'ws://localhost:4000/ws';
+const API_URL = process.env.API_URL || WS_URL.replace(/^ws/, 'http').replace(/\/ws\/?$/, '');
 const MATCH_ID = process.env.MATCH_ID || 'demo';
 const CLIENT_COUNT = Number(process.env.CLIENT_COUNT || 50);
 const WAIT_BALLS = Number(process.env.WAIT_BALLS || 2);
@@ -33,15 +37,31 @@ function connectClient(id, since = 0) {
   });
 }
 
+async function fetchCurrentSeq() {
+  try {
+    const res = await fetch(`${API_URL}/api/matches/${encodeURIComponent(MATCH_ID)}`);
+    if (!res.ok) return 0;
+    const data = await res.json();
+    return Number(data?.scorecard?.lastSeq || 0);
+  } catch {
+    return 0;
+  }
+}
+
 async function main() {
-  console.log(`Connecting ${CLIENT_COUNT} WS clients to ${WS_URL}?matchId=${MATCH_ID}&since=0...`);
-  const clients = await Promise.all(
-    Array.from({ length: CLIENT_COUNT }, (_, i) => connectClient(i + 1, 0))
+  const initialSeq = await fetchCurrentSeq();
+  const replayStart = Math.max(0, initialSeq - 3);
+  console.log(
+    `Connecting ${CLIENT_COUNT} WS clients to ${WS_URL}?matchId=${MATCH_ID}&since=${replayStart} (head=${initialSeq})...`
   );
 
-  // Let initial replay settle
+  const clients = await Promise.all(
+    Array.from({ length: CLIENT_COUNT }, (_, i) => connectClient(i + 1, replayStart))
+  );
+
+  // Let tiny initial replay settle
   await new Promise((r) => setTimeout(r, 800));
-  const baselineSeq = Math.max(0, ...clients.map((c) => c.lastSeq));
+  const baselineSeq = Math.max(initialSeq, ...clients.map((c) => c.lastSeq));
   const targetSeq = baselineSeq + WAIT_BALLS;
 
   console.log(`Baseline seq=${baselineSeq}. Waiting for live balls through seq=${targetSeq}...`);
@@ -77,7 +97,7 @@ async function main() {
   const reconnected = await Promise.all(
     dropped.map((c) => connectClient(c.id, droppedSince.get(c.id) || 0))
   );
-  await new Promise((r) => setTimeout(r, 1000));
+  await new Promise((r) => setTimeout(r, 1200));
 
   let replayFailures = 0;
   for (const c of reconnected) {
@@ -96,7 +116,9 @@ async function main() {
   for (const c of active) c.ws.close();
   for (const c of reconnected) c.ws.close();
 
-  console.log(`Reconnect replay check: ${reconnected.length - replayFailures}/${reconnected.length} gap-free & ordered.`);
+  console.log(
+    `Reconnect replay check: ${reconnected.length - replayFailures}/${reconnected.length} gap-free & ordered.`
+  );
   if (spreadMs >= 1000 || replayFailures > 0 || times.length < active.length) {
     process.exit(1);
   }

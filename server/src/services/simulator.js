@@ -386,6 +386,7 @@ class MatchSimulator {
         legalBalls: provisionalScorecard.legalBalls,
         runRate: provisionalScorecard.runRate,
         innings: provisionalScorecard.currentInnings,
+        currentInnings: provisionalScorecard.currentInnings,
         battingTeam: provisionalScorecard.battingTeam,
         battingTeamCode: provisionalScorecard.battingTeamCode,
         bowlingTeam: provisionalScorecard.bowlingTeam,

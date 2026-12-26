@@ -5,13 +5,34 @@
 @layer base {
   html {
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    background-color: #eef1f4;
+    color: #0f172a;
+  }
+  html.dark {
+    background-color: #0b1117;
+    color: #e2e8f0;
   }
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
 }
 
-/* Crisp subtle scrollbars */
+@layer components {
+  .kb-card {
+    @apply rounded-xl border border-slate-200/90 bg-white shadow-card dark:border-slate-800 dark:bg-[#131b24];
+  }
+  .masthead-texture {
+    background-image: repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.045) 0px,
+      rgba(255, 255, 255, 0.045) 12px,
+      transparent 12px,
+      transparent 24px
+    );
+  }
+}
+
+/* Subtle clean scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -20,9 +41,17 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.22);
+  background: rgba(100, 116, 139, 0.28);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.36);
+  background: rgba(71, 85, 105, 0.45);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

@@ -12,8 +12,8 @@ export default defineConfig({
         name: 'Krikbuzz Live',
         short_name: 'Krikbuzz',
         description: 'Live cricket match centre with real-time WebSocket updates, predictions, fan chat, and grounded AI',
-        theme_color: '#090d16',
-        background_color: '#090d16',
+        theme_color: '#009270',
+        background_color: '#eef1f4',
         display: 'standalone',
         icons: [
           {
@@ -50,6 +50,10 @@ export default defineConfig({
             },
           },
         ],
+      },
+      devOptions: {
+        enabled: true,
+        type: 'classic',
       },
     }),
   ],
