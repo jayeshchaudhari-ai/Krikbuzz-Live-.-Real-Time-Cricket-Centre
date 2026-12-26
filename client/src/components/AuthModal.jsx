@@ -58,11 +58,9 @@ export function AuthModal({ open, onClose, onAuthSuccess }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      onClick={onClose}
     >
       <div
         className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-elevated dark:border-slate-700 dark:bg-[#131b24]"
-        onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
           <h2 id="auth-modal-title" className="text-lg font-extrabold text-slate-900 dark:text-white">
