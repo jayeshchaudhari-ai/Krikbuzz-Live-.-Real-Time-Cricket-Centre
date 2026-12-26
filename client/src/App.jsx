@@ -365,6 +365,8 @@ export default function App() {
     { enabled: wsReady, initialSince: wsInitialSince }
   );
 
+  const handleCloseAuth = useCallback(() => setAuthOpen(false), []);
+
   const handleAuthSuccess = (token, newUser) => {
     setSession(token, newUser);
     setUser(newUser);
@@ -718,7 +720,7 @@ export default function App() {
 
       <AuthModal
         open={authOpen}
-        onClose={() => setAuthOpen(false)}
+        onClose={handleCloseAuth}
         onAuthSuccess={handleAuthSuccess}
       />
     </div>

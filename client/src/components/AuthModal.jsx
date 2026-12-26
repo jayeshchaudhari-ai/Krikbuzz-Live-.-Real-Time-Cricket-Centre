@@ -11,13 +11,16 @@ export function AuthModal({ open, onClose, onAuthSuccess }) {
   const [error, setError] = useState('');
   const firstInputRef = useRef(null);
   const previousFocusRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
+  // Only run focus management when modal actually opens/closes — never on parent re-renders
   useEffect(() => {
     if (!open) return;
     previousFocusRef.current = document.activeElement;
     const focusTimer = setTimeout(() => firstInputRef.current?.focus(), 0);
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
@@ -25,7 +28,7 @@ export function AuthModal({ open, onClose, onAuthSuccess }) {
       window.removeEventListener('keydown', onKeyDown);
       previousFocusRef.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
